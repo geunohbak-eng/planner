@@ -120,7 +120,8 @@ input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent);flex:none
 
 /* 일 보기 */
 .split{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
-@media (min-width:960px){.split{grid-template-columns:minmax(0,1fr) 380px;align-items:start}}
+@media (min-width:960px){.split{grid-template-columns:minmax(0,1fr) 380px}}
+.card.grow{flex:1;display:flex;flex-direction:column}.card.grow textarea{flex:1}
 .col{display:flex;flex-direction:column;gap:16px;min-width:0}
 .task{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:10px}
 .task:hover{background:var(--bg)}
@@ -367,7 +368,7 @@ function dayView() {
     <section class="card"><header><h2>${isT ? '오늘 할 일' : '할 일'}<span class="cnt">${done}/${ts.length}</span></h2>${left ? `<span class="pill">${left}개 남음</span><button class="link" data-act="move-undone">못한 일 다음 날로 옮기기</button>` : ''}</header>
       <ul>${ts.map(taskRow).join('') || '<li class="empty">아직 할 일이 없습니다.</li>'}</ul>
       <form class="add" data-form="add-task" data-date="${cur}"><input id="add-task-${cur}" placeholder="+ 할 일 추가 (예: 9-10:30 회의)" maxlength="120" autocomplete="off" aria-label="할 일 추가"><select id="add-cat" aria-label="분류">${CATS.map(c => `<option value="${c.id}">${c.name}</option>`).join('')}</select></form></section>
-    <section class="card"><header><h2><label for="diary">일기</label></h2></header><textarea id="diary" placeholder="오늘 하루는 어땠나요?">${esc(S.diary[cur] || '')}</textarea></section>
+    <section class="card grow"><header><h2><label for="diary">일기</label></h2></header><textarea id="diary" placeholder="오늘 하루는 어땠나요?">${esc(S.diary[cur] || '')}</textarea></section>
   </div>${timeblock(cur)}</div>`;
 }
 function weekView() {
@@ -571,7 +572,7 @@ const SCHEMA = {
   '분류': { select: { options: CATS.map(c => ({ name: c.name })) } },
   '내용': { rich_text: {} }, '앱ID': { rich_text: {} }
 };
-let cfg = {}, M = {}, shadow = {}, syncing = false, syncErr = '', syncT = null, needRender = false;
+let cfg = {}, M = {}, shadow = {}, syncing = false, quiet = false, syncErr = '', syncT = null, needRender = false;
 const loadJ = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
 const saveJ = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -595,7 +596,7 @@ function track() {
   const f = flat(), now = Date.now(); let ch = false;
   for (const k in f) { const j = JSON.stringify(f[k]); if (shadow[k] !== j) { shadow[k] = j; M[k] = { ...(M[k] || {}), u: now, dirty: true, del: false }; ch = true; } }
   for (const k in shadow) if (!(k in f)) { delete shadow[k]; if (M[k]?.nid) M[k] = { ...M[k], u: now, dirty: true, del: true }; else delete M[k]; ch = true; }
-  if (ch) { saveJ(META_KEY, M); clearTimeout(syncT); syncT = setTimeout(() => sync(), 2500); }
+  if (ch) { saveJ(META_KEY, M); clearTimeout(syncT); syncT = setTimeout(() => sync(), 600); }
 }
 function initTrack() {
   const f = flat(), now = Date.now(); shadow = {};
@@ -670,13 +671,13 @@ function softRender() {
   if (drag || document.activeElement?.closest?.('#app input,#app textarea,#app select')) { needRender = true; return; }
   needRender = false; render();
 }
-async function sync(full) {
+async function sync(full, bg) {
   if (!cfg.db || syncing || S.sample) return;
   if (!navigator.onLine) return updStatus();
-  syncing = true; updStatus();
+  syncing = true; quiet = !!bg && !Object.values(M).some(m => m.dirty); updStatus();
   try {
     const startedAt = new Date();
-    full = !!full || !cfg.last || Date.now() - (cfg.lastFull || 0) > 3600e3;
+    full = !!full || !cfg.last || Date.now() - (cfg.lastFull || 0) > 60000;
     /* 1) 받기 */
     const q = { page_size: 100 };
     if (!full) q.filter = { timestamp: 'last_edited_time', last_edited_time: { on_or_after: new Date(Date.parse(cfg.last) - 120000).toISOString() } };
@@ -767,7 +768,7 @@ function updStatus() {
   else if (!cfg.db) t = '이 기기에 저장';
   else {
     const n = Object.values(M).filter(m => m.dirty).length;
-    if (syncing) t = '동기화 중…';
+    if (syncing && !quiet) t = '동기화 중…';
     else if (!navigator.onLine) t = '오프라인' + (n ? ` · 대기 ${n}건` : '');
     else if (syncErr) { t = '동기화 오류'; w = true; }
     else t = n ? `대기 ${n}건` : '노션과 동기화됨';
@@ -798,9 +799,9 @@ $('syncForm').addEventListener('submit', async e => {
 });
 addEventListener('online', () => sync());
 addEventListener('offline', updStatus);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && cfg.db && Date.now() - (Date.parse(cfg.last) || 0) > 60000) sync(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && cfg.db) sync(true); });
 document.addEventListener('focusout', () => { if (needRender) setTimeout(() => { if (needRender) softRender(); }, 60); });
-setInterval(() => { if (!document.hidden) sync(); }, 300000);
+setInterval(() => { if (!document.hidden && cfg.db) sync(false, true); }, 5000);
 
 /* ---------- 시작 ---------- */
 function start(hot) {
